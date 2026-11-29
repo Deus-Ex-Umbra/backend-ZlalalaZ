@@ -242,3 +242,23 @@ export class ActualizarMarcaCatalogoDto {
   @IsOptional()
   actualizarCalzados?: boolean;
 }
+
+export class CrearNombreProductoCatalogoDto {
+  @IsString({ message: "El nombre del producto debe ser texto" })
+  @IsNotEmpty({ message: "El nombre del producto es obligatorio" })
+  nombre: string;
+}
+
+export class ActualizarNombreProductoCatalogoDto {
+  @IsString({ message: "El nombre del producto debe ser texto" })
+  @IsOptional()
+  nombre?: string;
+
+  @IsBoolean()
+  @IsOptional()
+  activo?: boolean;
+
+  @IsBoolean()
+  @IsOptional()
+  actualizarCalzados?: boolean;
+}

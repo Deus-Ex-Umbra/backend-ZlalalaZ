@@ -22,6 +22,8 @@ import {
   ActualizarCategoriaCatalogoDto,
   CrearMarcaCatalogoDto,
   ActualizarMarcaCatalogoDto,
+  CrearNombreProductoCatalogoDto,
+  ActualizarNombreProductoCatalogoDto,
   TipoColorCatalogo,
   PatronColorCatalogo,
 } from "./dto/catalogo-colores-extras.dto";
@@ -86,6 +88,14 @@ export interface CategoriaCatalogoItem {
 }
 
 export interface MarcaCatalogoItem {
+  id: string;
+  nombre: string;
+  activo: boolean;
+  totalCalzados?: number;
+  creadoEn?: string;
+}
+
+export interface NombreProductoCatalogoItem {
   id: string;
   nombre: string;
   activo: boolean;
@@ -602,6 +612,12 @@ export class CalzadosServicio implements OnModuleInit {
           activo BOOLEAN DEFAULT true,
           creado_en TIMESTAMP DEFAULT CURRENT_TIMESTAMP
         );
+        CREATE TABLE IF NOT EXISTS catalogo_nombres_producto (
+          id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+          nombre VARCHAR(150) UNIQUE NOT NULL,
+          activo BOOLEAN DEFAULT true,
+          creado_en TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        );
         ALTER TABLE calzados ADD COLUMN IF NOT EXISTS categoria_id UUID REFERENCES catalogo_categorias(id) ON DELETE SET NULL;
         ALTER TABLE calzados ADD COLUMN IF NOT EXISTS marca_id UUID REFERENCES catalogo_marcas(id) ON DELETE SET NULL;
         ALTER TABLE calzados ADD COLUMN IF NOT EXISTS color_id UUID REFERENCES catalogo_colores(id) ON DELETE SET NULL;
@@ -777,6 +793,21 @@ export class CalzadosServicio implements OnModuleInit {
       );
     } catch {
       // Ignorar si falla semilla de marcas
+    }
+
+    try {
+      // Sembrar catalogo_nombres_producto desde los calzados activos existentes
+      await this.calzadoRepositorio.query(`
+        INSERT INTO catalogo_nombres_producto (nombre, activo)
+        SELECT DISTINCT TRIM(nombre_producto), true
+        FROM calzados
+        WHERE activo = true
+          AND nombre_producto IS NOT NULL
+          AND TRIM(nombre_producto) != ''
+        ON CONFLICT (nombre) DO NOTHING;
+      `);
+    } catch {
+      // Ignorar si falla semilla de nombres de producto
     }
 
     try {
@@ -1949,6 +1980,7 @@ export class CalzadosServicio implements OnModuleInit {
       guardado.coloresRelacionados = syncColor.coloresRelacionados;
 
       await queryRunner.commitTransaction();
+      await this.asegurarNombreProductoCatalogo(guardado.nombreProducto);
       return guardado;
     } catch (error: unknown) {
       if (queryRunner.isTransactionActive) {
@@ -2133,6 +2165,7 @@ export class CalzadosServicio implements OnModuleInit {
     }
 
     const guardado = await this.calzadoRepositorio.save(calzado);
+    await this.asegurarNombreProductoCatalogo(guardado.nombreProducto);
     if (debeSincronizarColores) {
       const syncColor = await this.sincronizarColoresRelacionados(guardado.id, {
         coloresSeleccionados,
@@ -3236,18 +3269,93 @@ export class CalzadosServicio implements OnModuleInit {
     };
   }
 
-  async eliminarMarcaCatalogo(id: string): Promise<{ id: string; eliminado: boolean }> {
+  private async asegurarNombreProductoCatalogo(
+    nombreProducto?: string | null,
+  ): Promise<void> {
+    const limpio = limpiarEspacios(nombreProducto);
+    if (!limpio) return;
+    try {
+      const existente = await this.calzadoRepositorio.query(
+        `SELECT id FROM catalogo_nombres_producto WHERE LOWER(TRIM(nombre)) = LOWER(TRIM($1)) LIMIT 1`,
+        [limpio],
+      );
+      if (existente?.[0]) {
+        await this.calzadoRepositorio.query(
+          `UPDATE catalogo_nombres_producto SET activo = true WHERE id = $1`,
+          [existente[0].id],
+        );
+        return;
+      }
+      await this.calzadoRepositorio.query(
+        `INSERT INTO catalogo_nombres_producto (nombre, activo)
+         VALUES ($1, true)
+         ON CONFLICT (nombre) DO UPDATE SET activo = true`,
+        [limpio],
+      );
+    } catch {
+      // Ignorar si falla inserción en catálogo de nombres
+    }
+  }
+
+  private async verificarUsoCatalogoEnCalzados(
+    tipo: "marca" | "categoria" | "nombre_producto",
+    id: string,
+    nombre: string,
+  ): Promise<{ total: number; codigos: string[] }> {
+    const filtroSql =
+      tipo === "marca"
+        ? `activo = true AND (marca_id = $1 OR LOWER(TRIM(marca)) = LOWER(TRIM($2)))`
+        : tipo === "categoria"
+          ? `activo = true AND (categoria_id = $1 OR LOWER(TRIM(categoria)) = LOWER(TRIM($2)))`
+          : `activo = true AND LOWER(TRIM(nombre_producto)) = LOWER(TRIM($2))`;
+
+    const parametros = tipo === "nombre_producto" ? [nombre] : [id, nombre];
+    const sqlFinal =
+      tipo === "nombre_producto"
+        ? `activo = true AND LOWER(TRIM(nombre_producto)) = LOWER(TRIM($1))`
+        : filtroSql;
+
     const filas = await this.calzadoRepositorio.query(
-      `UPDATE catalogo_marcas SET activo = false WHERE id = $1 RETURNING id`,
+      `SELECT codigo_producto
+       FROM calzados
+       WHERE ${sqlFinal}
+       ORDER BY creado_en DESC`,
+      parametros,
+    );
+
+    const codigos = Array.isArray(filas)
+      ? filas.map((f: Record<string, unknown>) => String(f.codigo_producto || "")).filter(Boolean)
+      : [];
+    return { total: codigos.length, codigos };
+  }
+
+  async eliminarMarcaCatalogo(id: string): Promise<{ id: string; eliminado: boolean }> {
+    const existentes = await this.calzadoRepositorio.query(
+      `SELECT id, nombre FROM catalogo_marcas WHERE id = $1 LIMIT 1`,
       [id],
     );
-    if (!filas?.[0]) {
+    if (!existentes?.[0]) {
       throw new NotFoundException({
         codigo: "ERR-CALZ-010",
         mensaje: "No existe la marca solicitada en el catálogo",
       });
     }
-    return { id: String(filas[0].id), eliminado: true };
+
+    const nombre = String(existentes[0].nombre);
+    const uso = await this.verificarUsoCatalogoEnCalzados("marca", id, nombre);
+    if (uso.total > 0) {
+      const ejemplos = uso.codigos.slice(0, 3).join(", ");
+      throw new ConflictException({
+        codigo: "ERR-CALZ-013",
+        mensaje: `No se puede eliminar la marca "${nombre}" porque está siendo utilizada por ${uso.total} ${uso.total === 1 ? "producto activo" : "productos activos"}${ejemplos ? ` (${ejemplos})` : ""}.`,
+      });
+    }
+
+    await this.calzadoRepositorio.query(
+      `DELETE FROM catalogo_marcas WHERE id = $1`,
+      [id],
+    );
+    return { id, eliminado: true };
   }
 
   async obtenerCategorias(): Promise<string[]> {
@@ -3401,17 +3509,245 @@ export class CalzadosServicio implements OnModuleInit {
   async eliminarCategoriaCatalogo(
     id: string,
   ): Promise<{ id: string; eliminado: boolean }> {
-    const filas = await this.calzadoRepositorio.query(
-      `UPDATE catalogo_categorias SET activo = false WHERE id = $1 RETURNING id`,
+    const existentes = await this.calzadoRepositorio.query(
+      `SELECT id, nombre FROM catalogo_categorias WHERE id = $1 LIMIT 1`,
       [id],
     );
-    if (!filas?.[0]) {
+    if (!existentes?.[0]) {
       throw new NotFoundException({
         codigo: "ERR-CALZ-010",
         mensaje: "No existe la categoría solicitada en el catálogo",
       });
     }
-    return { id: String(filas[0].id), eliminado: true };
+
+    const nombre = String(existentes[0].nombre);
+    const uso = await this.verificarUsoCatalogoEnCalzados("categoria", id, nombre);
+    if (uso.total > 0) {
+      const ejemplos = uso.codigos.slice(0, 3).join(", ");
+      throw new ConflictException({
+        codigo: "ERR-CALZ-013",
+        mensaje: `No se puede eliminar la categoría "${nombre}" porque está siendo utilizada por ${uso.total} ${uso.total === 1 ? "producto activo" : "productos activos"}${ejemplos ? ` (${ejemplos})` : ""}.`,
+      });
+    }
+
+    await this.calzadoRepositorio.query(
+      `DELETE FROM catalogo_categorias WHERE id = $1`,
+      [id],
+    );
+    return { id, eliminado: true };
+  }
+
+  async obtenerNombresProductoDetallado(): Promise<NombreProductoCatalogoItem[]> {
+    try {
+      const filas = await this.calzadoRepositorio.query(`
+        SELECT cnp.id, cnp.nombre, cnp.activo, cnp.creado_en,
+          COUNT(c.id)::int AS total_calzados
+        FROM catalogo_nombres_producto cnp
+        LEFT JOIN calzados c ON LOWER(TRIM(c.nombre_producto)) = LOWER(TRIM(cnp.nombre)) AND c.activo = true
+        WHERE cnp.activo = true
+        GROUP BY cnp.id, cnp.nombre, cnp.activo, cnp.creado_en
+        ORDER BY cnp.nombre ASC
+      `);
+      return filas.map((f: Record<string, unknown>) => ({
+        id: String(f.id),
+        nombre: String(f.nombre),
+        activo: f.activo !== false,
+        totalCalzados: Number(f.total_calzados ?? 0),
+        creadoEn: f.creado_en ? String(f.creado_en) : undefined,
+      }));
+    } catch {
+      const filas = await this.calzadoRepositorio
+        .createQueryBuilder("calzado")
+        .select("TRIM(calzado.nombreProducto)", "nombre")
+        .addSelect("COUNT(*)", "total")
+        .where("calzado.activo = :activo", { activo: true })
+        .groupBy("TRIM(calzado.nombreProducto)")
+        .orderBy("TRIM(calzado.nombreProducto)", "ASC")
+        .getRawMany<{ nombre: string; total: string }>();
+
+      return filas.map((f, idx) => ({
+        id: `mem-nombre-${idx}`,
+        nombre: String(f.nombre),
+        activo: true,
+        totalCalzados: Number(f.total ?? 0),
+      }));
+    }
+  }
+
+  async crearNombreProductoCatalogo(
+    dto: CrearNombreProductoCatalogoDto,
+  ): Promise<NombreProductoCatalogoItem> {
+    const limpio = normalizarNombreProducto(dto.nombre);
+    if (!limpio) {
+      throw new BadRequestException({
+        codigo: "ERR-CALZ-009",
+        mensaje: "El nombre del producto no puede estar vacío",
+      });
+    }
+
+    const existente = await this.calzadoRepositorio.query(
+      `SELECT id, nombre, activo, creado_en FROM catalogo_nombres_producto WHERE LOWER(TRIM(nombre)) = LOWER(TRIM($1)) LIMIT 1`,
+      [limpio],
+    );
+    if (existente?.[0]) {
+      await this.calzadoRepositorio.query(
+        `UPDATE catalogo_nombres_producto SET activo = true WHERE id = $1`,
+        [existente[0].id],
+      );
+      const uso = await this.verificarUsoCatalogoEnCalzados(
+        "nombre_producto",
+        String(existente[0].id),
+        String(existente[0].nombre),
+      );
+      return {
+        id: String(existente[0].id),
+        nombre: String(existente[0].nombre),
+        activo: true,
+        totalCalzados: uso.total,
+        creadoEn: existente[0].creado_en ? String(existente[0].creado_en) : undefined,
+      };
+    }
+
+    const filas = await this.calzadoRepositorio.query(
+      `INSERT INTO catalogo_nombres_producto (nombre, activo)
+       VALUES ($1, true)
+       ON CONFLICT (nombre) DO UPDATE SET activo = true
+       RETURNING id, nombre, activo, creado_en`,
+      [limpio],
+    );
+    const f = filas[0];
+    return {
+      id: String(f.id),
+      nombre: String(f.nombre),
+      activo: f.activo !== false,
+      totalCalzados: 0,
+      creadoEn: f.creado_en ? String(f.creado_en) : undefined,
+    };
+  }
+
+  async actualizarNombreProductoCatalogo(
+    id: string,
+    dto: ActualizarNombreProductoCatalogoDto,
+  ): Promise<NombreProductoCatalogoItem> {
+    const existentes = await this.calzadoRepositorio.query(
+      `SELECT id, nombre, activo, creado_en FROM catalogo_nombres_producto WHERE id = $1 LIMIT 1`,
+      [id],
+    );
+    if (!existentes?.[0]) {
+      throw new NotFoundException({
+        codigo: "ERR-CALZ-010",
+        mensaje: "No existe el nombre de producto solicitado en el catálogo",
+      });
+    }
+
+    const anterior = String(existentes[0].nombre);
+    const nuevoNombre = dto.nombre ? normalizarNombreProducto(dto.nombre) : anterior;
+    if (!nuevoNombre) {
+      throw new BadRequestException({
+        codigo: "ERR-CALZ-009",
+        mensaje: "El nombre del producto no puede estar vacío",
+      });
+    }
+
+    const activo =
+      dto.activo !== undefined ? dto.activo : existentes[0].activo !== false;
+
+    const filas = await this.calzadoRepositorio.query(
+      `UPDATE catalogo_nombres_producto SET nombre = $1, activo = $2 WHERE id = $3 RETURNING id, nombre, activo, creado_en`,
+      [nuevoNombre, activo, id],
+    );
+
+    if (nuevoNombre !== anterior && dto.actualizarCalzados !== false) {
+      await this.calzadoRepositorio.query(
+        `UPDATE calzados SET nombre_producto = $1 WHERE LOWER(TRIM(nombre_producto)) = LOWER(TRIM($2))`,
+        [nuevoNombre, anterior],
+      );
+    }
+
+    const f = filas[0];
+    return {
+      id: String(f.id),
+      nombre: String(f.nombre),
+      activo: f.activo !== false,
+      creadoEn: f.creado_en ? String(f.creado_en) : undefined,
+    };
+  }
+
+  async eliminarNombreProductoCatalogo(
+    id: string,
+  ): Promise<{ id: string; eliminado: boolean }> {
+    const existentes = await this.calzadoRepositorio.query(
+      `SELECT id, nombre FROM catalogo_nombres_producto WHERE id = $1 LIMIT 1`,
+      [id],
+    );
+    if (!existentes?.[0]) {
+      throw new NotFoundException({
+        codigo: "ERR-CALZ-010",
+        mensaje: "No existe el nombre de producto solicitado en el catálogo",
+      });
+    }
+
+    const nombre = String(existentes[0].nombre);
+    const uso = await this.verificarUsoCatalogoEnCalzados(
+      "nombre_producto",
+      id,
+      nombre,
+    );
+    if (uso.total > 0) {
+      const ejemplos = uso.codigos.slice(0, 3).join(", ");
+      throw new ConflictException({
+        codigo: "ERR-CALZ-013",
+        mensaje: `No se puede eliminar el nombre "${nombre}" porque está siendo utilizado por ${uso.total} ${uso.total === 1 ? "producto activo" : "productos activos"}${ejemplos ? ` (${ejemplos})` : ""}.`,
+      });
+    }
+
+    await this.calzadoRepositorio.query(
+      `DELETE FROM catalogo_nombres_producto WHERE id = $1`,
+      [id],
+    );
+    return { id, eliminado: true };
+  }
+
+  async eliminarCalzado(
+    id: string,
+  ): Promise<{ id: string; codigoProducto: string; eliminado: boolean }> {
+    const calzado = await this.obtenerPorId(id);
+
+    const [ventasRef, ingresosRef] = await Promise.all([
+      this.calzadoRepositorio.query(
+        `SELECT COUNT(*)::int AS total FROM detalles_venta WHERE calzado_id = $1`,
+        [id],
+      ),
+      this.calzadoRepositorio.query(
+        `SELECT COUNT(*)::int AS total FROM ingresos_mercancia WHERE calzado_id = $1`,
+        [id],
+      ),
+    ]);
+
+    const totalVentasRef = Number(ventasRef?.[0]?.total ?? 0);
+    const totalIngresosRef = Number(ingresosRef?.[0]?.total ?? 0);
+
+    if (
+      totalVentasRef > 0 ||
+      totalIngresosRef > 0 ||
+      Number(calzado.totalVendido || 0) > 0 ||
+      Number(calzado.totalIngresado || 0) > 0
+    ) {
+      throw new ConflictException({
+        codigo: "ERR-CALZ-014",
+        mensaje: `No se puede eliminar "${calzado.nombreProducto}" (${calzado.codigoProducto}) porque ya tiene ventas o ingresos de mercancía registrados.`,
+      });
+    }
+
+    await this.calzadoRepositorio.query(`DELETE FROM calzados WHERE id = $1`, [
+      id,
+    ]);
+
+    return {
+      id,
+      codigoProducto: calzado.codigoProducto,
+      eliminado: true,
+    };
   }
 
   async ajustarStock(

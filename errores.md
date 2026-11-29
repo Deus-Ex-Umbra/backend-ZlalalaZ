@@ -33,6 +33,8 @@ Este documento es el catálogo oficial de códigos de error estandarizados para 
 | **ERR-CALZ-010** | Calzados | Categoría o marca no encontrada | No existe la categoría o marca solicitada en el catálogo. |
 | **ERR-CALZ-011** | Calzados | Inconsistencia en fórmula maestra de inventario | Se detectó discrepancia entre `stockActual`, `stockInicial + totalIngresado - totalVendido` o la suma de `stockPorTalla`; la transacción fue revertida. |
 | **ERR-CALZ-012** | Calzados | URL de imagen o formato de fotografía inválido | La URL de fotografía (`fotoUrl` o `fotosGaleria`) apunta a `localhost`/`127.0.0.1`/`0.0.0.0` o tiene un formato no válido. |
+| **ERR-CALZ-013** | Calzados | Elemento de catálogo en uso | Se intentó eliminar una marca, categoría o nombre de producto que aún es utilizado por calzados activos en inventario. |
+| **ERR-CALZ-014** | Calzados | Calzado con historial no eliminable | Se intentó eliminar un calzado que ya registra ventas o ingresos de mercancía en el historial. |
 | **ERR-VENT-001** | Ventas | Carrito de venta vacío | Se intentó procesar una venta en el POS sin calzados seleccionados. |
 | **ERR-VENT-002** | Ventas | Efectivo recibido insuficiente | El monto entregado por el cliente es menor que el total de la venta. |
 | **ERR-VENT-003** | Ventas | Método de pago no soportado | Se especificó una forma de pago distinta a Efectivo, QR, Tarjeta o Transferencia. |

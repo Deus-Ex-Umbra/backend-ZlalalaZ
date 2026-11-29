@@ -25,6 +25,8 @@ import {
   ActualizarCategoriaCatalogoDto,
   CrearMarcaCatalogoDto,
   ActualizarMarcaCatalogoDto,
+  CrearNombreProductoCatalogoDto,
+  ActualizarNombreProductoCatalogoDto,
 } from "./dto/catalogo-colores-extras.dto";
 import { RespuestaApi } from "../../comun/interfaces/respuesta-api.interfaz";
 import { GuardiaJwt } from "../autenticacion/guardias/guardia-jwt";
@@ -185,7 +187,61 @@ export class CalzadosControlador {
     const datos = await this.calzadosServicio.eliminarCategoriaCatalogo(id);
     return {
       exito: true,
-      mensaje: "Categoría desactivada del catálogo",
+      mensaje: "Categoría eliminada del catálogo",
+      datos,
+      marcaTiempo: new Date().toISOString(),
+    };
+  }
+
+  @Get("nombres-producto/detallado")
+  async obtenerNombresProductoDetallado(): Promise<RespuestaApi> {
+    const datos =
+      await this.calzadosServicio.obtenerNombresProductoDetallado();
+    return {
+      exito: true,
+      datos,
+      marcaTiempo: new Date().toISOString(),
+    };
+  }
+
+  @Post("nombres-producto")
+  async crearNombreProductoCatalogo(
+    @Body() dto: CrearNombreProductoCatalogoDto,
+  ): Promise<RespuestaApi> {
+    const datos =
+      await this.calzadosServicio.crearNombreProductoCatalogo(dto);
+    return {
+      exito: true,
+      mensaje: `Nombre de producto "${datos.nombre}" registrado en el catálogo`,
+      datos,
+      marcaTiempo: new Date().toISOString(),
+    };
+  }
+
+  @Put("nombres-producto/:id")
+  async actualizarNombreProductoCatalogo(
+    @Param("id") id: string,
+    @Body() dto: ActualizarNombreProductoCatalogoDto,
+  ): Promise<RespuestaApi> {
+    const datos =
+      await this.calzadosServicio.actualizarNombreProductoCatalogo(id, dto);
+    return {
+      exito: true,
+      mensaje: `Nombre de producto "${datos.nombre}" actualizado con éxito`,
+      datos,
+      marcaTiempo: new Date().toISOString(),
+    };
+  }
+
+  @Delete("nombres-producto/:id")
+  async eliminarNombreProductoCatalogo(
+    @Param("id") id: string,
+  ): Promise<RespuestaApi> {
+    const datos =
+      await this.calzadosServicio.eliminarNombreProductoCatalogo(id);
+    return {
+      exito: true,
+      mensaje: "Nombre de producto eliminado del catálogo",
       datos,
       marcaTiempo: new Date().toISOString(),
     };
@@ -396,5 +452,16 @@ export class CalzadosControlador {
     @Body() dto: ActualizarCalzadoDto,
   ): Promise<RespuestaApi> {
     return this.actualizar(id, dto);
+  }
+
+  @Delete(":id")
+  async eliminar(@Param("id") id: string): Promise<RespuestaApi> {
+    const datos = await this.calzadosServicio.eliminarCalzado(id);
+    return {
+      exito: true,
+      mensaje: `Calzado ${datos.codigoProducto} eliminado del inventario`,
+      datos,
+      marcaTiempo: new Date().toISOString(),
+    };
   }
 }
