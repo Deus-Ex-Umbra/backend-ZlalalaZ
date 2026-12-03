@@ -31,7 +31,14 @@ export class FiltroExcepcionGlobal implements ExceptionFilter {
         mensaje = respuestaHttp;
       } else if (typeof respuestaHttp === "object" && respuestaHttp !== null) {
         const respuestaObj = respuestaHttp as Record<string, unknown>;
-        mensaje = (respuestaObj.message as string) || exception.message;
+        const mensajeCrudo = respuestaObj.mensaje ?? respuestaObj.message;
+        if (Array.isArray(mensajeCrudo)) {
+          mensaje = mensajeCrudo.join("; ");
+        } else if (typeof mensajeCrudo === "string" && mensajeCrudo.trim()) {
+          mensaje = mensajeCrudo;
+        } else {
+          mensaje = exception.message;
+        }
         detalles = respuestaObj.detalles || respuestaObj.message;
         codigo = (respuestaObj.codigo as string) || `ERR-HTTP-${estado}`;
       }

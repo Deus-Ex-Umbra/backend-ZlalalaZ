@@ -9,9 +9,14 @@ import {
   IsBoolean,
   ValidateNested,
   Min,
+  MaxLength,
 } from "class-validator";
-import { Type } from "class-transformer";
+import { Transform, Type } from "class-transformer";
 import { MetodoPago, MotivoDescuento } from "../entidades/venta.entidad";
+import {
+  recortarTexto,
+  vacioAUndefined,
+} from "../../../comun/utilidades/normalizacion-catalogo";
 
 export class DesglosePagoDto {
   @IsString()
@@ -59,22 +64,35 @@ export class CrearVentaDto {
   @IsOptional()
   idLocal?: string;
 
+  @Transform(vacioAUndefined)
   @IsString()
   @IsOptional()
   clienteId?: string;
 
+  @Transform(vacioAUndefined)
   @IsString()
   @IsOptional()
   nombreCliente?: string;
 
+  @Transform(vacioAUndefined)
   @IsString()
   @IsOptional()
   clienteNombre?: string;
 
+  @Transform(vacioAUndefined)
+  @IsString()
+  @IsOptional()
+  @MaxLength(30, {
+    message: "El teléfono del cliente no puede exceder 30 caracteres",
+  })
+  telefonoCliente?: string;
+
+  @Transform(vacioAUndefined)
   @IsString()
   @IsOptional()
   nombreVendedor?: string;
 
+  @Transform(vacioAUndefined)
   @IsEnum(MetodoPago, {
     message:
       "El método de pago debe ser Efectivo, QR, Tarjeta, Transferencia o Mixto",
@@ -82,6 +100,7 @@ export class CrearVentaDto {
   @IsOptional()
   formaPago?: MetodoPago;
 
+  @Transform(vacioAUndefined)
   @IsString()
   @IsOptional()
   banco?: string;
@@ -107,6 +126,7 @@ export class CrearVentaDto {
   @Min(0)
   descuentoGeneral?: number;
 
+  @Transform(vacioAUndefined)
   @IsEnum(MotivoDescuento, {
     message:
       "El motivo del descuento debe ser CLIENTE_FRECUENTE, PROMOCION, LIQUIDACION, CAMBIO_MERCADERIA, ACTUALIZACION u OTRO",
@@ -132,6 +152,7 @@ export class ActualizarVentaDto {
   @IsOptional()
   clienteNombre?: string;
 
+  @Transform(vacioAUndefined)
   @IsEnum(MetodoPago)
   @IsOptional()
   formaPago?: MetodoPago;
@@ -146,6 +167,7 @@ export class ActualizarVentaDto {
   @IsOptional()
   desglosePagos?: DesglosePagoDto[] | null;
 
+  @Transform(vacioAUndefined)
   @IsEnum(MotivoDescuento)
   @IsOptional()
   motivoDescuento?: MotivoDescuento | null;
@@ -161,7 +183,7 @@ export class ItemDevueltoCambioDto {
   detalleId: string;
 
   @IsInt({ message: "La cantidad a devolver debe ser un número entero" })
-  @Min(1, { message: "La cantidad a devolver debe ser al menos 1" })
+  @Min(0, { message: "La cantidad a devolver no puede ser negativa" })
   cantidadADevolver: number;
 }
 
@@ -194,6 +216,7 @@ export class ItemReemplazoCambioDto {
 }
 
 export class ProcesarCambioDevolucionDto {
+  @Transform(recortarTexto)
   @IsString({ message: "El motivo del cambio o devolución es obligatorio" })
   @IsNotEmpty({ message: "Debes indicar el motivo del cambio o devolución" })
   motivo: string;
@@ -214,6 +237,7 @@ export class ProcesarCambioDevolucionDto {
   @IsOptional()
   itemsReemplazo?: ItemReemplazoCambioDto[];
 
+  @Transform(vacioAUndefined)
   @IsEnum(MetodoPago, {
     message:
       "El método de pago debe ser Efectivo, QR, Tarjeta, Transferencia o Mixto",
@@ -221,10 +245,12 @@ export class ProcesarCambioDevolucionDto {
   @IsOptional()
   formaPagoDiferencia?: MetodoPago;
 
+  @Transform(vacioAUndefined)
   @IsString()
   @IsOptional()
   bancoDiferencia?: string;
 
+  @Transform(vacioAUndefined)
   @IsString()
   @IsOptional()
   operadorNombre?: string;

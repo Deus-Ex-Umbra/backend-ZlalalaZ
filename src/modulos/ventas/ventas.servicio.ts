@@ -378,7 +378,7 @@ export class VentasServicio implements OnModuleInit {
             calzadoId: calzado.id,
             codigoProducto: calzado.codigoProducto,
             nombreProducto: calzado.nombreProducto,
-            talla: tallaRegistrada,
+            talla: tallaRegistrada.slice(0, 20),
             cantidad: linea.cantidad,
             precioUnitario: linea.precioUnitario,
             costoUnitario: Number(calzado.precioCompra),
@@ -520,12 +520,17 @@ export class VentasServicio implements OnModuleInit {
       const nombreClienteFinal =
         limpiarEspacios(dto.nombreCliente || dto.clienteNombre) ||
         "Cliente Casual";
+      const clienteIdLimpio = dto.clienteId?.trim();
+      const clienteIdValido =
+        clienteIdLimpio && PATRON_UUID.test(clienteIdLimpio)
+          ? clienteIdLimpio
+          : null;
 
       const nuevaVenta = queryRunner.manager.create(Venta, {
         idLocal: dto.idLocal?.trim() || null,
         numeroTicket,
         fechaVenta: fechaHoy,
-        clienteId: dto.clienteId?.trim() || null,
+        clienteId: clienteIdValido,
         nombreCliente: nombreClienteFinal,
         nombreVendedor: dto.nombreVendedor?.trim() || null,
         formaPago: formaPagoFinal,
@@ -553,6 +558,7 @@ export class VentasServicio implements OnModuleInit {
             new Date(ventaGuardada.fechaVenta),
             dto.clienteId,
             formaPagoFinal,
+            dto.telefonoCliente,
           );
         if (clienteVinculado && !ventaGuardada.clienteId) {
           await this.ventaRepositorio.update(ventaGuardada.id, {
@@ -623,9 +629,11 @@ export class VentasServicio implements OnModuleInit {
     codigo: string,
   ): Calzado | undefined {
     const normalizado = normalizarCodigoProducto(codigo);
+    const codigoMinuscula = codigo.toLowerCase();
     for (const calzado of bloqueados.values()) {
       if (
         calzado.codigoProducto === codigo ||
+        calzado.codigoProducto.toLowerCase() === codigoMinuscula ||
         normalizarCodigoProducto(calzado.codigoProducto) === normalizado
       ) {
         return calzado;
@@ -670,6 +678,31 @@ export class VentasServicio implements OnModuleInit {
           where: { codigoProducto: codigoNormalizado },
           lock: { mode: "pessimistic_write" },
         });
+      }
+      if (!calzado) {
+        const variantes = new Set<string>([codigo, codigoNormalizado]);
+        const match = codigo.match(/^p-?0*(\d+)$/i);
+        if (match) {
+          const num = parseInt(match[1], 10);
+          variantes.add(`P-${num}`);
+          variantes.add(`P${num}`);
+          variantes.add(`P${String(num).padStart(2, "0")}`);
+          variantes.add(`P${String(num).padStart(3, "0")}`);
+          variantes.add(`P${String(num).padStart(4, "0")}`);
+          variantes.add(`P-${String(num).padStart(2, "0")}`);
+          variantes.add(`P-${String(num).padStart(3, "0")}`);
+          variantes.add(`P-${String(num).padStart(4, "0")}`);
+        }
+        const codigosMinusculas = Array.from(variantes).map((c) =>
+          c.toLowerCase(),
+        );
+        calzado = await manager
+          .createQueryBuilder(Calzado, "calzado")
+          .setLock("pessimistic_write")
+          .where("LOWER(calzado.codigoProducto) IN (:...codigos)", {
+            codigos: codigosMinusculas,
+          })
+          .getOne();
       }
     }
     if (!calzado) return null;
@@ -790,8 +823,11 @@ export class VentasServicio implements OnModuleInit {
       }
       calzado.stockActual = disponible - cantidad;
       calzado.totalVendido = Number(calzado.totalVendido || 0) + cantidad;
-      tallaRegistrada =
-        tallaSolicitada || limpiarEspacios(calzado.talla) || TALLA_UNICA;
+      tallaRegistrada = (
+        tallaSolicitada ||
+        limpiarEspacios(calzado.talla) ||
+        TALLA_UNICA
+      ).slice(0, 20);
     }
 
     this.validarFormulaMaestra(calzado, "descontar la venta");
@@ -1031,8 +1067,8 @@ export class VentasServicio implements OnModuleInit {
       });
       if (!venta) {
         throw new NotFoundException({
-          codigo: "ERR-VENT-002",
-          mensaje: `La venta con ID ${id} no fue encontrada`,
+          codigo: "ERR-VENT-016",
+          mensaje: "La venta solicitada no fue encontrada",
         });
       }
 
@@ -1178,15 +1214,19 @@ export class VentasServicio implements OnModuleInit {
         if (!esDevolucionTotal) {
           const nuevaCant = det.cantidad - cantDevuelta;
           if (nuevaCant <= 0) {
+            const idDetalle = det.id;
             await queryRunner.manager.remove(DetalleVenta, det);
             det.cantidad = 0;
+            venta.detalles = (venta.detalles || []).filter(
+              (d) => d !== det && d.id !== idDetalle,
+            );
           } else {
             det.cantidad = nuevaCant;
             det.descuento = redondear(
               Math.max(0, Number(det.descuento || 0) - descuentoUnit * cantDevuelta),
             );
             det.total = redondear(
-              Number(det.precioUnitario) * det.cantidad - det.descuento,
+              Math.max(0, Number(det.precioUnitario) * det.cantidad - det.descuento),
             );
             await queryRunner.manager.save(det);
           }
@@ -1204,7 +1244,7 @@ export class VentasServicio implements OnModuleInit {
         );
         if (!calzadoReemp || !calzadoReemp.activo) {
           throw new NotFoundException({
-            codigo: "ERR-CALZ-002",
+            codigo: "ERR-CALZ-001",
             mensaje: `Calzado de reemplazo ${codigoNormalizado} no encontrado o inactivo`,
           });
         }
@@ -1229,6 +1269,12 @@ export class VentasServicio implements OnModuleInit {
             : redondear(Number(calzadoReemp.precioVenta));
         const descuentoReemp = redondear(Number(reemp.descuento || 0));
         const subtotalReemp = redondear(precioUnitarioReemp * reemp.cantidad);
+        if (descuentoReemp > subtotalReemp) {
+          throw new BadRequestException({
+            codigo: "ERR-VENT-005",
+            mensaje: `El descuento (Bs ${descuentoReemp}) supera el valor de ${calzadoReemp.nombreProducto} (Bs ${subtotalReemp})`,
+          });
+        }
         const totalReemp = redondear(Math.max(0, subtotalReemp - descuentoReemp));
 
         const nuevoDet = queryRunner.manager.create(DetalleVenta, {
@@ -1236,7 +1282,7 @@ export class VentasServicio implements OnModuleInit {
           calzadoId: calzadoReemp.id,
           codigoProducto: calzadoReemp.codigoProducto,
           nombreProducto: calzadoReemp.nombreProducto,
-          talla: tallaElegida,
+          talla: tallaElegida.slice(0, 20),
           cantidad: reemp.cantidad,
           precioUnitario: precioUnitarioReemp,
           costoUnitario: redondear(Number(calzadoReemp.precioCompra || 0)),
@@ -1270,7 +1316,7 @@ export class VentasServicio implements OnModuleInit {
         tipoMovimiento = "DEVOLUCION_TOTAL";
       } else {
         const detallesVigentes = [
-          ...detallesOriginales.filter((d) => d.cantidad > 0),
+          ...(venta.detalles || []).filter((d) => d.cantidad > 0),
           ...nuevosDetallesAgregados,
         ];
         const nuevoSubtotal = redondear(
@@ -1295,6 +1341,7 @@ export class VentasServicio implements OnModuleInit {
         venta.subtotal = nuevoSubtotal;
         venta.descuento = descuentoTotalAplicado;
         venta.totalVenta = nuevoTotal;
+        venta.detalles = detallesVigentes;
         venta.estado =
           itemsAgregadosLog.length > 0
             ? EstadoVenta.EDITADA_CON_CAMBIO
@@ -1340,6 +1387,7 @@ export class VentasServicio implements OnModuleInit {
       if (venta.clienteId) {
         const cliente = await queryRunner.manager.findOne(Cliente, {
           where: { id: venta.clienteId },
+          lock: { mode: "pessimistic_write" },
         });
         if (cliente) {
           cliente.montoTotalComprado = redondear(

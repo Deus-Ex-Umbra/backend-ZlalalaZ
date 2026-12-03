@@ -4,6 +4,7 @@ import {
   Post,
   Put,
   Param,
+  ParseUUIDPipe,
   Body,
   Query,
   UseGuards,
@@ -59,7 +60,7 @@ export class ClientesControlador {
 
   @Get(":id/historial")
   async obtenerHistorial(
-    @Param("id") id: string,
+    @Param("id", ParseUUIDPipe) id: string,
     @UsuarioActual() usuario?: UsuarioAutenticado,
   ): Promise<RespuestaApi> {
     const datos = await this.clientesServicio.obtenerHistorial(id);
@@ -89,7 +90,9 @@ export class ClientesControlador {
   }
 
   @Get(":id")
-  async obtenerPorId(@Param("id") id: string): Promise<RespuestaApi> {
+  async obtenerPorId(
+    @Param("id", ParseUUIDPipe) id: string,
+  ): Promise<RespuestaApi> {
     const datos = await this.clientesServicio.obtenerPorId(id);
     return {
       exito: true,
@@ -111,7 +114,7 @@ export class ClientesControlador {
 
   @Put(":id")
   async actualizar(
-    @Param("id") id: string,
+    @Param("id", ParseUUIDPipe) id: string,
     @Body() dto: ActualizarClienteDto,
   ): Promise<RespuestaApi> {
     const datos = await this.clientesServicio.actualizar(id, dto);

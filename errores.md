@@ -7,6 +7,7 @@ Este documento es el catálogo oficial de códigos de error estandarizados para 
 ## Estructura de Códigos
 - `ERR-CALZ-XXX`: Módulo de Calzados, Inventario y Variantes de Talla/Color.
 - `ERR-VENT-XXX`: Módulo de Ventas y Punto de Venta (POS).
+- `ERR-CLI-XXX`: Módulo de Clientes y Directorio de Compradores.
 - `ERR-ING-XXX`: Módulo de Ingreso de Mercancía y Proveedores.
 - `ERR-GAST-XXX`: Módulo de Gastos de Caja Chica.
 - `ERR-PAN-XXX`: Módulo de Panel Central y Reportes Analíticos.
@@ -50,6 +51,8 @@ Este documento es el catálogo oficial de códigos de error estandarizados para 
 | **ERR-VENT-013** | Ventas | Línea de detalle inválida en devolución | El identificador de detalle (`detalleId`) no pertenece a la venta indicada. |
 | **ERR-VENT-014** | Ventas | Cantidad a devolver superior a la vendida | Se intentó devolver o restituir al inventario más unidades de las registradas como vendidas. |
 | **ERR-VENT-015** | Ventas | Cambio o devolución sin ítems seleccionados | No se seleccionó ninguna unidad para devolver ni ningún calzado de reemplazo. |
+| **ERR-VENT-016** | Ventas | Venta no encontrada | No existe ninguna venta registrada con el ID proporcionado al procesar un cambio o devolución. |
+| **ERR-CLI-001** | Clientes | Cliente no encontrado | No existe ningún cliente registrado con el ID proporcionado. |
 | **ERR-ING-001** | Ingresos | Proveedor no especificado | Se intentó ingresar mercancía sin indicar el nombre del proveedor. |
 | **ERR-ING-002** | Ingresos | Cantidad de ingreso no válida | La cantidad de pares a ingresar debe ser un número entero mayor a cero. |
 | **ERR-ING-003** | Ingresos | Calzado no vinculado | El ingreso no referencia un ID de calzado válido del catálogo. |

@@ -57,6 +57,21 @@ export function limpiarEspacios(texto: string | undefined | null): string {
   return (texto ?? "").replace(/\s+/g, " ").trim();
 }
 
+/**
+ * Convierte cadenas vacías o compuestas únicamente por espacios a `undefined`,
+ * preservando `null` y cualquier otro tipo de dato.
+ */
+export function vacioAUndefined({ value }: { value: unknown }): unknown {
+  if (typeof value !== "string") return value;
+  const limpio = value.trim();
+  return limpio.length > 0 ? limpio : undefined;
+}
+
+/** Recorta espacios al inicio y al final cuando el valor es una cadena de texto. */
+export function recortarTexto({ value }: { value: unknown }): unknown {
+  return typeof value === "string" ? value.trim() : value;
+}
+
 /** Devuelve la marca canónica si el texto coincide (sin importar mayúsculas), o `undefined`. */
 function buscarMarcaCanonica(palabra: string): string | undefined {
   const minuscula = palabra.toLowerCase();

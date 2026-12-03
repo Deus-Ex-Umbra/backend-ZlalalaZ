@@ -2,12 +2,15 @@ import { Injectable, NotFoundException, OnModuleInit } from "@nestjs/common";
 import { InjectRepository } from "@nestjs/typeorm";
 import { Repository, ILike, Brackets } from "typeorm";
 import { Cliente } from "./entidades/cliente.entidad";
-import { Venta } from "../ventas/entidades/venta.entidad";
+import { EstadoVenta, Venta } from "../ventas/entidades/venta.entidad";
 import { CrearClienteDto } from "./dto/crear-cliente.dto";
 import { ActualizarClienteDto } from "./dto/actualizar-cliente.dto";
 import { limpiarEspacios } from "../../comun/utilidades/normalizacion-catalogo";
 
 const redondear = (valor: number): number => Math.round(valor * 100) / 100;
+
+const PATRON_UUID =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export interface ResumenMetodoPagoCliente {
   metodo: string;
@@ -112,6 +115,9 @@ export class ClientesServicio implements OnModuleInit {
     > = {};
 
     for (const venta of compras) {
+      if (venta.estado === EstadoVenta.ANULADA_DEVUELTA) {
+        continue;
+      }
       if (
         Array.isArray(venta.desglosePagos) &&
         venta.desglosePagos.length > 0
@@ -191,7 +197,14 @@ export class ClientesServicio implements OnModuleInit {
     if (dto.nombreCompleto) {
       dto.nombreCompleto = limpiarEspacios(dto.nombreCompleto);
     }
-    Object.assign(cliente, dto);
+    const cambios = Object.fromEntries(
+      Object.entries(dto).filter(([clave, valor]) => {
+        if (valor === undefined) return false;
+        if (clave === "nombreCompleto" && valor === "") return false;
+        return true;
+      }),
+    );
+    Object.assign(cliente, cambios);
     return this.clienteRepositorio.save(cliente);
   }
 
@@ -205,13 +218,16 @@ export class ClientesServicio implements OnModuleInit {
     fechaVenta: Date,
     clienteId?: string | null,
     metodoPago?: string | null,
+    telefonoCliente?: string | null,
   ): Promise<Cliente | null> {
     const nombreLimpio = limpiarEspacios(nombreCliente);
+    const clienteIdLimpio = limpiarEspacios(clienteId);
+    const telefonoLimpio = limpiarEspacios(telefonoCliente).slice(0, 30);
 
     let cliente: Cliente | null = null;
-    if (clienteId) {
+    if (clienteIdLimpio && PATRON_UUID.test(clienteIdLimpio)) {
       cliente = await this.clienteRepositorio.findOne({
-        where: { id: clienteId },
+        where: { id: clienteIdLimpio },
       });
     }
 
@@ -220,13 +236,14 @@ export class ClientesServicio implements OnModuleInit {
         return null;
       }
       cliente = await this.clienteRepositorio.findOne({
-        where: { nombreCompleto: ILike(nombreLimpio) },
+        where: { nombreCompleto: ILike(nombreLimpio), activo: true },
       });
     }
 
     if (!cliente) {
       cliente = this.clienteRepositorio.create({
         nombreCompleto: nombreLimpio,
+        telefono: telefonoLimpio || null,
         totalCompras: 1,
         montoTotalComprado: redondear(montoTotalVenta),
         fechaPrimeraCompra: fechaVenta,
@@ -244,6 +261,9 @@ export class ClientesServicio implements OnModuleInit {
       cliente.fechaUltimaCompra = fechaVenta;
       if (metodoPago && !cliente.metodoPagoPreferido) {
         cliente.metodoPagoPreferido = metodoPago;
+      }
+      if (telefonoLimpio && !limpiarEspacios(cliente.telefono)) {
+        cliente.telefono = telefonoLimpio;
       }
     }
 

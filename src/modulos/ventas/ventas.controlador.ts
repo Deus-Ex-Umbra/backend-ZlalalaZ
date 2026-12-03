@@ -5,6 +5,7 @@ import {
   Put,
   Patch,
   Param,
+  ParseUUIDPipe,
   Body,
   Query,
   UseGuards,
@@ -119,7 +120,7 @@ export class VentasControlador {
 
   @Get(":id")
   async obtenerPorId(
-    @Param("id") id: string,
+    @Param("id", ParseUUIDPipe) id: string,
     @UsuarioActual() usuario?: UsuarioAutenticado,
   ): Promise<RespuestaApi> {
     const datos = await this.ventasServicio.obtenerPorId(id);
@@ -146,7 +147,7 @@ export class VentasControlador {
 
   @Patch(":id")
   async actualizarVentaParcial(
-    @Param("id") id: string,
+    @Param("id", ParseUUIDPipe) id: string,
     @Body() dto: ActualizarVentaDto,
     @UsuarioActual() usuario?: UsuarioAutenticado,
   ): Promise<RespuestaApi> {
@@ -161,7 +162,7 @@ export class VentasControlador {
 
   @Put(":id")
   async actualizarVenta(
-    @Param("id") id: string,
+    @Param("id", ParseUUIDPipe) id: string,
     @Body() dto: ActualizarVentaDto,
     @UsuarioActual() usuario?: UsuarioAutenticado,
   ): Promise<RespuestaApi> {
@@ -176,7 +177,7 @@ export class VentasControlador {
 
   @Post(":id/cambio-devolucion")
   async procesarCambioODevolucion(
-    @Param("id") id: string,
+    @Param("id", ParseUUIDPipe) id: string,
     @Body() dto: ProcesarCambioDevolucionDto,
     @UsuarioActual() usuario?: UsuarioAutenticado,
   ): Promise<RespuestaApi> {
