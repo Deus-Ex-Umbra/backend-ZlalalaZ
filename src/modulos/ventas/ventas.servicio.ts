@@ -28,6 +28,16 @@ import {
 import { SincronizarVentasDto } from "./dto/sincronizar-ventas.dto";
 import { FiltrosVentasDto } from "./dto/filtros-ventas.dto";
 import { ClientesServicio } from "../clientes/clientes.servicio";
+import { FiltrosPlanillaBancoDto } from "./dto/filtros-planilla-banco.dto";
+import {
+  FilaPlanillaBanco,
+  PlanillaBanco,
+} from "./interfaces/planilla-banco.interfaz";
+import {
+  PIE_PAGINA_PLANILLA_BANCO,
+  construirHtmlPlanillaBanco,
+} from "./utilidades/planilla-banco-html";
+import { PdfPuppeteerServicio } from "../pdf/pdf-puppeteer.servicio";
 import {
   ExtraIncluidoItem,
   TALLA_UNICA,
@@ -71,6 +81,7 @@ export class VentasServicio implements OnModuleInit {
     private readonly bancoRepositorio: Repository<Banco>,
     private readonly dataSource: DataSource,
     private readonly clientesServicio: ClientesServicio,
+    private readonly pdfServicio: PdfPuppeteerServicio,
   ) {}
 
   async onModuleInit(): Promise<void> {
@@ -255,6 +266,184 @@ export class VentasServicio implements OnModuleInit {
     }
 
     return consulta.getMany();
+  }
+
+  /**
+   * Planilla para Banco: todas las ventas válidas (excluye ANULADA_DEVUELTA),
+   * en orden cronológico ascendente y SIN recorte de filas. Una fila por
+   * producto vendido. No expone datos del cliente ni costos de compra.
+   * El descuento general que no esté repartido en los detalles se asigna a las
+   * últimas filas de la venta para que Σ filas == totalVenta de cada venta.
+   */
+  async obtenerPlanillaBanco(
+    filtros?: FiltrosPlanillaBancoDto,
+  ): Promise<PlanillaBanco> {
+    if (
+      filtros?.fechaInicio &&
+      filtros?.fechaFin &&
+      filtros.fechaInicio > filtros.fechaFin
+    ) {
+      throw new BadRequestException({
+        codigo: "ERR-VENT-017",
+        mensaje: "La fecha inicial de la planilla es posterior a la fecha final",
+      });
+    }
+
+    const consulta = this.ventaRepositorio
+      .createQueryBuilder("venta")
+      .leftJoinAndSelect("venta.detalles", "detalle")
+      .where("venta.estado != :estadoAnulada", {
+        estadoAnulada: EstadoVenta.ANULADA_DEVUELTA,
+      })
+      .orderBy("venta.fechaVenta", "ASC")
+      .addOrderBy("venta.creadoEn", "ASC")
+      .addOrderBy("detalle.codigoProducto", "ASC")
+      .addOrderBy("detalle.talla", "ASC");
+
+    if (filtros?.fechaInicio) {
+      consulta.andWhere("venta.fechaVenta >= :fechaInicio", {
+        fechaInicio: filtros.fechaInicio,
+      });
+    }
+    if (filtros?.fechaFin) {
+      consulta.andWhere("venta.fechaVenta <= :fechaFin", {
+        fechaFin: filtros.fechaFin,
+      });
+    }
+
+    const ventas = await consulta.getMany();
+    const filas: FilaPlanillaBanco[] = [];
+    let totalOperaciones = 0;
+    let ventasBrutas = 0;
+    let descuentosTotales = 0;
+    let totalUnidades = 0;
+
+    for (const venta of ventas) {
+      const detallesVigentes = (venta.detalles || []).filter(
+        (d) => Number(d.cantidad) > 0,
+      );
+      if (detallesVigentes.length === 0) {
+        continue;
+      }
+
+      const fecha = this.normalizarFechaIso(venta.fechaVenta);
+      const formaPago = this.describirFormaPagoPlanilla(venta);
+      const filasVenta = detallesVigentes.map((detalle) => {
+        const cantidad = Number(detalle.cantidad);
+        const precioUnitario = redondear(Number(detalle.precioUnitario));
+        const bruto = redondear(precioUnitario * cantidad);
+        const descuento = Math.min(
+          bruto,
+          Math.max(0, redondear(Number(detalle.descuento || 0))),
+        );
+        return {
+          fecha,
+          numeroTicket: venta.numeroTicket,
+          codigoProducto: detalle.codigoProducto,
+          nombreProducto: detalle.nombreProducto,
+          talla: detalle.talla,
+          cantidad,
+          precioUnitario,
+          descuento,
+          motivoDescuento: null,
+          motivoTexto: null,
+          total: redondear(bruto - descuento),
+          formaPago,
+        } as FilaPlanillaBanco;
+      });
+
+      // Conciliación: el total de la venta manda. Si quedó descuento general sin
+      // repartir (o repartido de más) se absorbe en las últimas filas.
+      let residuo = redondear(
+        filasVenta.reduce((acc, f) => acc + f.total, 0) -
+          redondear(Number(venta.totalVenta)),
+      );
+      for (let i = filasVenta.length - 1; i >= 0 && residuo !== 0; i--) {
+        const fila = filasVenta[i];
+        const ajuste =
+          residuo > 0
+            ? Math.min(residuo, fila.total)
+            : Math.max(residuo, -fila.descuento);
+        fila.descuento = redondear(fila.descuento + ajuste);
+        fila.total = redondear(fila.total - ajuste);
+        residuo = redondear(residuo - ajuste);
+      }
+      if (residuo !== 0) {
+        this.registro.warn(
+          `Planilla banco: la venta ${venta.numeroTicket} no concilia con sus detalles (diferencia Bs ${residuo})`,
+        );
+      }
+
+      const motivoTexto = venta.notas?.trim() || null;
+      for (const fila of filasVenta) {
+        if (fila.descuento > 0) {
+          fila.motivoDescuento = venta.motivoDescuento ?? null;
+          fila.motivoTexto = motivoTexto;
+        }
+        ventasBrutas += redondear(fila.precioUnitario * fila.cantidad);
+        descuentosTotales += fila.descuento;
+        totalUnidades += fila.cantidad;
+        filas.push(fila);
+      }
+      totalOperaciones += 1;
+    }
+
+    const ventasBrutasBs = redondear(ventasBrutas);
+    const descuentosTotalesBs = redondear(descuentosTotales);
+
+    return {
+      filas,
+      resumen: {
+        totalOperaciones,
+        totalUnidades,
+        ventasBrutasBs,
+        descuentosTotalesBs,
+        ventasNetasBs: redondear(ventasBrutasBs - descuentosTotalesBs),
+        fechaPrimeraVenta: filas.length > 0 ? filas[0].fecha : null,
+        fechaUltimaVenta:
+          filas.length > 0 ? filas[filas.length - 1].fecha : null,
+      },
+    };
+  }
+
+  /** Genera el PDF multipágina (A4 horizontal) de la Planilla para Banco. */
+  async generarPdfPlanillaBanco(
+    filtros?: FiltrosPlanillaBancoDto,
+  ): Promise<Buffer> {
+    const planilla = await this.obtenerPlanillaBanco(filtros);
+    const html = construirHtmlPlanillaBanco({
+      ...planilla,
+      logoDataUrl: this.pdfServicio.obtenerLogoOficialDataUrl(),
+      fechaInicio: filtros?.fechaInicio,
+      fechaFin: filtros?.fechaFin,
+    });
+    return this.pdfServicio.generarPdfDesdeHtml(html, {
+      formato: "A4",
+      horizontal: true,
+      margenes: { top: "12mm", right: "10mm", bottom: "16mm", left: "10mm" },
+      displayHeaderFooter: true,
+      headerTemplate: "<span></span>",
+      footerTemplate: PIE_PAGINA_PLANILLA_BANCO,
+    });
+  }
+
+  private normalizarFechaIso(valor: Date | string): string {
+    if (typeof valor === "string") {
+      return valor.slice(0, 10);
+    }
+    return valor.toISOString().slice(0, 10);
+  }
+
+  private describirFormaPagoPlanilla(venta: Venta): string {
+    if (venta.formaPago !== MetodoPago.MIXTO) {
+      return venta.formaPago;
+    }
+    const metodos = Array.isArray(venta.desglosePagos)
+      ? venta.desglosePagos.map((p) => p.metodo).filter(Boolean)
+      : [];
+    return metodos.length > 0
+      ? `Mixto (${Array.from(new Set(metodos)).join(" + ")})`
+      : "Mixto";
   }
 
   async obtenerPorId(id: string): Promise<Venta> {

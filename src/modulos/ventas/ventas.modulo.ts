@@ -7,11 +7,13 @@ import { Banco } from "./entidades/banco.entidad";
 import { VentasServicio } from "./ventas.servicio";
 import { VentasControlador } from "./ventas.controlador";
 import { ClientesModulo } from "../clientes/clientes.modulo";
+import { PdfModulo } from "../pdf/pdf.modulo";
 
 @Module({
   imports: [
     TypeOrmModule.forFeature([Venta, DetalleVenta, Calzado, Banco]),
     ClientesModulo,
+    PdfModulo,
   ],
   controllers: [VentasControlador],
   providers: [VentasServicio],

@@ -11,7 +11,9 @@ import {
   UseGuards,
   UsePipes,
   ValidationPipe,
+  Res,
 } from "@nestjs/common";
+import { Response } from "express";
 import { VentasServicio } from "./ventas.servicio";
 import { Venta } from "./entidades/venta.entidad";
 import { DetalleVenta } from "./entidades/detalle-venta.entidad";
@@ -24,8 +26,11 @@ import {
 import { SincronizarVentasDto } from "./dto/sincronizar-ventas.dto";
 import { CrearBancoDto } from "./dto/crear-banco.dto";
 import { FiltrosVentasDto } from "./dto/filtros-ventas.dto";
+import { FiltrosPlanillaBancoDto } from "./dto/filtros-planilla-banco.dto";
 import { RespuestaApi } from "../../comun/interfaces/respuesta-api.interfaz";
 import { GuardiaJwt } from "../autenticacion/guardias/guardia-jwt";
+import { GuardiaRoles } from "../autenticacion/guardias/guardia-roles";
+import { RolesRequeridos } from "../autenticacion/decoradores/roles-requeridos.decorador";
 import {
   UsuarioActual,
   UsuarioAutenticado,
@@ -116,6 +121,41 @@ export class VentasControlador {
       datos,
       marcaTiempo: new Date().toISOString(),
     };
+  }
+
+  /** Planilla para Banco (JSON): todo el histórico de ventas válidas, solo ADMINISTRADOR. */
+  @Get("planilla-banco")
+  @UseGuards(GuardiaJwt, GuardiaRoles)
+  @RolesRequeridos(RolUsuario.ADMINISTRADOR)
+  async obtenerPlanillaBanco(
+    @Query() filtros: FiltrosPlanillaBancoDto,
+  ): Promise<RespuestaApi> {
+    const datos = await this.ventasServicio.obtenerPlanillaBanco(filtros);
+    return {
+      exito: true,
+      datos,
+      marcaTiempo: new Date().toISOString(),
+    };
+  }
+
+  /** Planilla para Banco en PDF multipágina (Puppeteer), solo ADMINISTRADOR. */
+  @Get("planilla-banco/pdf")
+  @UseGuards(GuardiaJwt, GuardiaRoles)
+  @RolesRequeridos(RolUsuario.ADMINISTRADOR)
+  async descargarPlanillaBancoPdf(
+    @Query() filtros: FiltrosPlanillaBancoDto,
+    @Res() respuesta: Response,
+  ): Promise<void> {
+    const pdf = await this.ventasServicio.generarPdfPlanillaBanco(filtros);
+    const hoy = new Date().toISOString().slice(0, 10);
+    respuesta.setHeader("Content-Type", "application/pdf");
+    respuesta.setHeader(
+      "Content-Disposition",
+      `attachment; filename="planilla-ventas-banco-${hoy}.pdf"`,
+    );
+    respuesta.setHeader("Content-Length", String(pdf.length));
+    respuesta.setHeader("Cache-Control", "no-store");
+    respuesta.status(200).send(pdf);
   }
 
   @Get(":id")

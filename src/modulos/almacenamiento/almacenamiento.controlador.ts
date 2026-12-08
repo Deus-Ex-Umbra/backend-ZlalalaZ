@@ -3,6 +3,7 @@ import {
   Get,
   Post,
   Param,
+  Query,
   Body,
   Req,
   Res,
@@ -97,24 +98,85 @@ export class AlmacenamientoControlador {
     };
   }
 
+  private parsearAnchoMiniatura(
+    anchoBruto?: string | string[],
+  ): number | undefined {
+    const valor = Array.isArray(anchoBruto) ? anchoBruto[0] : anchoBruto;
+    if (!valor) {
+      return undefined;
+    }
+    const limpio = valor.trim();
+    if (!limpio) {
+      return undefined;
+    }
+    const numero = Number(limpio);
+    if (!Number.isFinite(numero) || numero <= 0) {
+      return undefined;
+    }
+    return this.almacenamientoServicio.normalizarAnchoMiniatura(numero);
+  }
+
+  private normalizarEtagParaComparacionDebil(etiqueta: string): string {
+    const limpia = etiqueta.trim();
+    return limpia.startsWith("W/") ? limpia.slice(2).trim() : limpia;
+  }
+
+  private coincideIfNoneMatch(
+    cabeceraIfNoneMatch: string | string[] | undefined,
+    etagActual: string,
+  ): boolean {
+    if (!cabeceraIfNoneMatch) {
+      return false;
+    }
+    const texto = Array.isArray(cabeceraIfNoneMatch)
+      ? cabeceraIfNoneMatch.join(",")
+      : cabeceraIfNoneMatch;
+    const etagNormalizado = this.normalizarEtagParaComparacionDebil(etagActual);
+
+    return texto
+      .split(",")
+      .map((item) => item.trim())
+      .filter((item) => item.length > 0)
+      .some(
+        (candidato) =>
+          candidato === "*" ||
+          this.normalizarEtagParaComparacionDebil(candidato) === etagNormalizado,
+      );
+  }
+
   @Get("archivo/:subcarpeta/:nombre")
   async obtenerArchivoPublico(
     @Param("subcarpeta") subcarpeta: string,
     @Param("nombre") nombre: string,
+    @Query("w") anchoBruto: string | string[] | undefined,
+    @Req() peticion: Request,
     @Res() respuesta: Response,
   ): Promise<void> {
     const clave = `${subcarpeta}/${nombre}`;
-    const archivo =
-      await this.almacenamientoServicio.obtenerImagenArchivo(clave);
+    const anchoObjetivo = this.parsearAnchoMiniatura(anchoBruto);
+    const archivo = await this.almacenamientoServicio.obtenerImagenArchivo(
+      clave,
+      anchoObjetivo,
+    );
 
-    respuesta.setHeader("Content-Type", archivo.mimetype || "image/webp");
-    respuesta.setHeader("Content-Length", String(archivo.buffer.length));
+    const claveSeguraEtag = archivo.clave.replace(/"/g, "");
+    const etag = `W/"${claveSeguraEtag}-${archivo.etiquetaVariante}-${archivo.buffer.length}"`;
+
+    respuesta.setHeader("ETag", etag);
     respuesta.setHeader(
       "Cache-Control",
       "public, max-age=31536000, immutable",
     );
     respuesta.setHeader("Access-Control-Allow-Origin", "*");
     respuesta.setHeader("Cross-Origin-Resource-Policy", "cross-origin");
+
+    if (this.coincideIfNoneMatch(peticion.headers["if-none-match"], etag)) {
+      respuesta.status(304).end();
+      return;
+    }
+
+    respuesta.setHeader("Content-Type", archivo.mimetype || "image/webp");
+    respuesta.setHeader("Content-Length", String(archivo.buffer.length));
     respuesta.status(200).send(archivo.buffer);
   }
 

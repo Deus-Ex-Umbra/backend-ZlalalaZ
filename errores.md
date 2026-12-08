@@ -12,6 +12,8 @@ Este documento es el catálogo oficial de códigos de error estandarizados para 
 - `ERR-GAST-XXX`: Módulo de Gastos de Caja Chica.
 - `ERR-PAN-XXX`: Módulo de Panel Central y Reportes Analíticos.
 - `ERR-ALM-XXX`: Módulo de Almacenamiento de Archivos (Cloudflare R2, S3, Supabase).
+- `ERR-PDF-XXX`: Módulo transversal de generación de PDF con Puppeteer.
+- `ERR-REC-XXX`: Módulo de Recibos Digitales.
 - `ERR-SUP-XXX`: Módulo de Supabase (Clientes Admin y Público, conectividad).
 - `ERR-AUTH-XXX`: Módulo de Autenticación y Autorización (JWT).
 - `ERR-CFG-XXX`: Validación de variables de entorno al arrancar (JWT, CORS).
@@ -52,6 +54,7 @@ Este documento es el catálogo oficial de códigos de error estandarizados para 
 | **ERR-VENT-014** | Ventas | Cantidad a devolver superior a la vendida | Se intentó devolver o restituir al inventario más unidades de las registradas como vendidas. |
 | **ERR-VENT-015** | Ventas | Cambio o devolución sin ítems seleccionados | No se seleccionó ninguna unidad para devolver ni ningún calzado de reemplazo. |
 | **ERR-VENT-016** | Ventas | Venta no encontrada | No existe ninguna venta registrada con el ID proporcionado al procesar un cambio o devolución. |
+| **ERR-VENT-017** | Ventas | Rango de fechas de la planilla inválido | En `GET /ventas/planilla-banco` (y `/pdf`) la `fechaInicio` es posterior a la `fechaFin` (HTTP 400). |
 | **ERR-CLI-001** | Clientes | Cliente no encontrado | No existe ningún cliente registrado con el ID proporcionado. |
 | **ERR-ING-001** | Ingresos | Proveedor no especificado | Se intentó ingresar mercancía sin indicar el nombre del proveedor. |
 | **ERR-ING-002** | Ingresos | Cantidad de ingreso no válida | La cantidad de pares a ingresar debe ser un número entero mayor a cero. |
@@ -75,6 +78,11 @@ Este documento es el catálogo oficial de códigos de error estandarizados para 
 | **ERR-ALM-003** | Almacenamiento | Formato de imagen no soportado | El tipo MIME no corresponde a los admitidos (`JPEG`, `PNG`, `WebP`, `AVIF` o `GIF`). |
 | **ERR-ALM-004** | Almacenamiento | Tamaño de imagen excedido | La fotografía supera el tamaño máximo permitido de 10 MB. |
 | **ERR-ALM-005** | Almacenamiento | Fallo de verificación tras subida de imagen | `HeadObjectCommand` en R2 o la verificación HTTP de la URL pública devolvió objeto inexistente, tamaño cero o tipo de contenido no válido tras la subida. |
+| **ERR-PDF-001** | PDF | Fallo al generar el PDF con Puppeteer | No se encontró Chrome/Edge/Chromium en desarrollo local (definir `PUPPETEER_EXECUTABLE_PATH`), `@sparticuz/chromium` no pudo iniciar en Vercel/Lambda o el renderizado excedió el tiempo límite (HTTP 500/503). |
+| **ERR-REC-001** | Recibos | Recibo digital no encontrado | No existe ningún recibo con el identificador proporcionado (HTTP 404). |
+| **ERR-REC-002** | Recibos | Ítems del recibo vacíos o inválidos | El recibo no contiene ítems o alguno tiene descripción vacía, cantidad menor o igual a cero o precio unitario negativo (HTTP 400). |
+| **ERR-REC-003** | Recibos | Recibo anulado no modificable | El recibo ya se encuentra en estado `ANULADO`; no puede editarse ni anularse nuevamente (HTTP 409). |
+| **ERR-REC-004** | Recibos | Filtros de recibos inválidos | `fechaInicio` o `fechaFin` no son fechas válidas (`YYYY-MM-DD`) o la fecha inicial es posterior a la final (HTTP 400). |
 | **ERR-SUP-001** | Supabase | Cliente administrador no inicializado | Faltan las variables `SUPABASE_URL` o `SUPABASE_SECRET_KEY` en el entorno. |
 | **ERR-SUP-002** | Supabase | Cliente público no inicializado | Faltan las variables `SUPABASE_URL` o `SUPABASE_PUBLISHABLE_KEY` en el entorno. |
 | **ERR-AUTH-001** | Autenticación | Credenciales inválidas | Usuario o contraseña incorrectos al iniciar sesión. |

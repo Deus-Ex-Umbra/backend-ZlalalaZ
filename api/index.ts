@@ -76,6 +76,13 @@ async function inicializarServidorNest(): Promise<Express> {
 }
 
 /**
+ * Configuración de la función Serverless en Vercel (60 s para cold start de Chromium al generar PDF).
+ */
+export const config = {
+  maxDuration: 60,
+};
+
+/**
  * Manejador principal para Vercel Serverless Function
  */
 export default async function manejadorServerless(
@@ -116,7 +123,7 @@ export default async function manejadorServerless(
         });
       }
       resolve();
-    }, 15000);
+    }, 55000);
 
     inicializarServidorNest()
       .then((servidor) => {

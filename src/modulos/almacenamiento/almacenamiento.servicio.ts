@@ -41,8 +41,43 @@ export interface UsoAlmacenamiento {
   porcentajeUsado: number;
 }
 
+export interface ResultadoImagenArchivo {
+  buffer: Buffer;
+  mimetype: string;
+  clave: string;
+  etiquetaVariante: string;
+}
+
+interface OpcionesRedimensionSharp {
+  width?: number;
+  height?: number;
+  fit?: "cover" | "contain" | "fill" | "inside" | "outside";
+  withoutEnlargement?: boolean;
+}
+
+interface InstanciaSharp {
+  rotate(): InstanciaSharp;
+  resize(opciones: OpcionesRedimensionSharp): InstanciaSharp;
+  webp(opciones: { quality?: number; effort?: number }): InstanciaSharp;
+  toBuffer(): Promise<Buffer>;
+}
+
+type FuncionSharp = (entrada: Buffer) => InstanciaSharp;
+
+interface EntradaCacheMiniatura {
+  buffer: Buffer;
+  mimetype: string;
+  tamanoBytes: number;
+  etiquetaVariante: string;
+}
+
 @Injectable()
 export class AlmacenamientoServicio implements OnModuleInit {
+  private static readonly ANCHO_MINIATURA_MINIMO = 64;
+  private static readonly ANCHO_MINIATURA_MAXIMO = 1200;
+  private static readonly MAX_ENTRADAS_CACHE_MINIATURAS = 150;
+  private static readonly MAX_BYTES_CACHE_MINIATURAS = 25 * 1024 * 1024; // 25 MB
+
   private readonly logger = new Logger(AlmacenamientoServicio.name);
   private clienteS3: S3Client | null = null;
   private clienteS3Alternativo: S3Client | null = null;
@@ -52,6 +87,9 @@ export class AlmacenamientoServicio implements OnModuleInit {
   private regionS3: string;
   private readonly esNube: boolean;
   private endpointLimpio?: string;
+  private readonly cacheMiniaturas = new Map<string, EntradaCacheMiniatura>();
+  private bytesCacheMiniaturas = 0;
+  private avisoSharpNoDisponibleEmitido = false;
 
   constructor(
     private readonly configService: ConfigService,
@@ -225,6 +263,27 @@ export class AlmacenamientoServicio implements OnModuleInit {
     }
   }
 
+  private obtenerFuncionSharp(): FuncionSharp | null {
+    try {
+      // Carga dinámica de sharp para evitar fallos nativos en arranque serverless
+      const moduloBruto: unknown = require("sharp");
+      if (typeof moduloBruto === "function") {
+        return moduloBruto as FuncionSharp;
+      }
+      if (
+        moduloBruto &&
+        typeof moduloBruto === "object" &&
+        "default" in moduloBruto &&
+        typeof (moduloBruto as { default: unknown }).default === "function"
+      ) {
+        return (moduloBruto as { default: FuncionSharp }).default;
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  }
+
   /**
    * Aplica Compresión Nivel 3 fija por defecto (WebP máx 1200x1200px, calidad 75, esfuerzo 4).
    * Sharp se carga dinámicamente para prevenir fallos nativos en entornos serverless.
@@ -235,9 +294,10 @@ export class AlmacenamientoServicio implements OnModuleInit {
     extension: string;
   }> {
     try {
-      // Carga dinámica de sharp para compatibilidad con Vercel Serverless
-      const moduloSharp = require("sharp");
-      const sharpFn = moduloSharp.default || moduloSharp;
+      const sharpFn = this.obtenerFuncionSharp();
+      if (!sharpFn) {
+        throw new Error("El módulo sharp no está disponible");
+      }
       const bufferWebp = await sharpFn(bufferOriginal)
         .rotate()
         .resize({
@@ -724,14 +784,137 @@ export class AlmacenamientoServicio implements OnModuleInit {
     return null;
   }
 
-  /**
-   * Obtiene el binario de una imagen almacenada en R2, en la tabla archivos_almacenamiento
-   * (si se guardó como Data URI de respaldo) o en disco (/tmp/uploads o uploads/).
-   */
-  async obtenerImagenArchivo(
-    clave: string,
+  normalizarAnchoMiniatura(anchoObjetivo?: number): number | undefined {
+    if (
+      typeof anchoObjetivo !== "number" ||
+      !Number.isFinite(anchoObjetivo) ||
+      anchoObjetivo <= 0
+    ) {
+      return undefined;
+    }
+    return Math.min(
+      AlmacenamientoServicio.ANCHO_MINIATURA_MAXIMO,
+      Math.max(
+        AlmacenamientoServicio.ANCHO_MINIATURA_MINIMO,
+        Math.round(anchoObjetivo),
+      ),
+    );
+  }
+
+  private obtenerDeCacheMiniatura(
+    claveCache: string,
+  ): EntradaCacheMiniatura | undefined {
+    const existente = this.cacheMiniaturas.get(claveCache);
+    if (!existente) {
+      return undefined;
+    }
+    // Reinsertar al final para mantener política LRU
+    this.cacheMiniaturas.delete(claveCache);
+    this.cacheMiniaturas.set(claveCache, existente);
+    return existente;
+  }
+
+  private guardarEnCacheMiniatura(
+    claveCache: string,
+    entrada: EntradaCacheMiniatura,
+  ): void {
+    if (
+      entrada.tamanoBytes <= 0 ||
+      entrada.tamanoBytes > AlmacenamientoServicio.MAX_BYTES_CACHE_MINIATURAS
+    ) {
+      return;
+    }
+
+    const previa = this.cacheMiniaturas.get(claveCache);
+    if (previa) {
+      this.cacheMiniaturas.delete(claveCache);
+      this.bytesCacheMiniaturas = Math.max(
+        0,
+        this.bytesCacheMiniaturas - previa.tamanoBytes,
+      );
+    }
+
+    while (
+      this.cacheMiniaturas.size >=
+        AlmacenamientoServicio.MAX_ENTRADAS_CACHE_MINIATURAS ||
+      this.bytesCacheMiniaturas + entrada.tamanoBytes >
+        AlmacenamientoServicio.MAX_BYTES_CACHE_MINIATURAS
+    ) {
+      const claveMasAntigua = this.cacheMiniaturas.keys().next().value;
+      if (!claveMasAntigua) {
+        break;
+      }
+      const entradaAntigua = this.cacheMiniaturas.get(claveMasAntigua);
+      this.cacheMiniaturas.delete(claveMasAntigua);
+      if (entradaAntigua) {
+        this.bytesCacheMiniaturas = Math.max(
+          0,
+          this.bytesCacheMiniaturas - entradaAntigua.tamanoBytes,
+        );
+      }
+    }
+
+    this.cacheMiniaturas.set(claveCache, entrada);
+    this.bytesCacheMiniaturas += entrada.tamanoBytes;
+  }
+
+  private async redimensionarAMiniaturaWebp(
+    bufferOriginal: Buffer,
+    mimetypeOriginal: string,
+    ancho: number,
+  ): Promise<{ buffer: Buffer; mimetype: string; redimensionado: boolean }> {
+    const sharpFn = this.obtenerFuncionSharp();
+    if (!sharpFn) {
+      if (!this.avisoSharpNoDisponibleEmitido) {
+        this.avisoSharpNoDisponibleEmitido = true;
+        this.logger.warn(
+          "sharp no disponible para generar miniaturas WebP; se devolverá el buffer original como respaldo.",
+        );
+      }
+      return {
+        buffer: bufferOriginal,
+        mimetype: mimetypeOriginal,
+        redimensionado: false,
+      };
+    }
+
+    try {
+      const bufferWebp = await sharpFn(bufferOriginal)
+        .rotate()
+        .resize({ width: ancho, withoutEnlargement: true })
+        .webp({ quality: 75 })
+        .toBuffer();
+
+      if (!bufferWebp || bufferWebp.length === 0) {
+        return {
+          buffer: bufferOriginal,
+          mimetype: mimetypeOriginal,
+          redimensionado: false,
+        };
+      }
+
+      return {
+        buffer: bufferWebp,
+        mimetype: "image/webp",
+        redimensionado: true,
+      };
+    } catch (error: unknown) {
+      this.logger.warn(
+        `No se pudo redimensionar miniatura (w=${ancho}), se usará el buffer original: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+      return {
+        buffer: bufferOriginal,
+        mimetype: mimetypeOriginal,
+        redimensionado: false,
+      };
+    }
+  }
+
+  private async obtenerBinarioOriginal(
+    claveLimpia: string,
   ): Promise<{ buffer: Buffer; mimetype: string }> {
-    const claveLimpia = this.sanitizarClaveArchivo(clave);
     const mimePorDefecto = this.deducirMimePorExtension(claveLimpia);
 
     if (this.esNube && this.clienteS3) {
@@ -806,6 +989,64 @@ export class AlmacenamientoServicio implements OnModuleInit {
       codigo: "ERR-ALM-002",
       mensaje: `No se encontró el archivo de imagen solicitado (${claveLimpia})`,
     });
+  }
+
+  /**
+   * Obtiene el binario de una imagen almacenada en R2, en la tabla archivos_almacenamiento
+   * (si se guardó como Data URI de respaldo) o en disco (/tmp/uploads o uploads/).
+   * Si se indica anchoObjetivo (64..1200), genera y cachea una miniatura WebP con LRU acotado.
+   */
+  async obtenerImagenArchivo(
+    clave: string,
+    anchoObjetivo?: number,
+  ): Promise<ResultadoImagenArchivo> {
+    const claveLimpia = this.sanitizarClaveArchivo(clave);
+    const anchoNormalizado = this.normalizarAnchoMiniatura(anchoObjetivo);
+
+    if (anchoNormalizado !== undefined) {
+      const claveCache = `${claveLimpia}::w=${anchoNormalizado}`;
+      const enCache = this.obtenerDeCacheMiniatura(claveCache);
+      if (enCache) {
+        return {
+          buffer: enCache.buffer,
+          mimetype: enCache.mimetype,
+          clave: claveLimpia,
+          etiquetaVariante: enCache.etiquetaVariante,
+        };
+      }
+
+      const original = await this.obtenerBinarioOriginal(claveLimpia);
+      const variante = await this.redimensionarAMiniaturaWebp(
+        original.buffer,
+        original.mimetype,
+        anchoNormalizado,
+      );
+      const etiquetaVariante = variante.redimensionado
+        ? String(anchoNormalizado)
+        : "orig";
+
+      this.guardarEnCacheMiniatura(claveCache, {
+        buffer: variante.buffer,
+        mimetype: variante.mimetype,
+        tamanoBytes: variante.buffer.length,
+        etiquetaVariante,
+      });
+
+      return {
+        buffer: variante.buffer,
+        mimetype: variante.mimetype,
+        clave: claveLimpia,
+        etiquetaVariante,
+      };
+    }
+
+    const original = await this.obtenerBinarioOriginal(claveLimpia);
+    return {
+      buffer: original.buffer,
+      mimetype: original.mimetype,
+      clave: claveLimpia,
+      etiquetaVariante: "orig",
+    };
   }
 
   /**
