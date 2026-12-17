@@ -5,13 +5,7 @@ import {
   OnModuleInit,
 } from "@nestjs/common";
 import { InjectRepository } from "@nestjs/typeorm";
-import {
-  Repository,
-  FindOptionsWhere,
-  Between,
-  MoreThanOrEqual,
-  LessThanOrEqual,
-} from "typeorm";
+import { Repository } from "typeorm";
 import {
   GastoCajaChica,
   FormaPagoGasto,
@@ -134,9 +128,13 @@ export class GastosServicio implements OnModuleInit {
       limite?: number;
       fechaInicio?: string;
       fechaFin?: string;
+      busqueda?: string;
+      formaPago?: string;
+      ordenarPor?: string;
+      direccion?: string;
     } = {},
   ) {
-    const pagina = opciones.pagina || 1;
+    const pagina = Math.max(opciones.pagina || 1, 1);
     const limite = Math.min(Math.max(opciones.limite || 50, 1), 500);
     const skip = (pagina - 1) * limite;
 
@@ -150,24 +148,58 @@ export class GastosServicio implements OnModuleInit {
       });
     }
 
-    const where: FindOptionsWhere<GastoCajaChica> = {};
-    if (fechaInicio && fechaFin) {
-      where.fechaGasto = Between(
-        fechaInicio as unknown as Date,
-        fechaFin as unknown as Date,
-      );
-    } else if (fechaInicio) {
-      where.fechaGasto = MoreThanOrEqual(fechaInicio as unknown as Date);
-    } else if (fechaFin) {
-      where.fechaGasto = LessThanOrEqual(fechaFin as unknown as Date);
+    const consulta = this.gastoRepositorio.createQueryBuilder("gasto");
+
+    if (fechaInicio) {
+      consulta.andWhere("gasto.fechaGasto >= :fechaInicio", { fechaInicio });
+    }
+    if (fechaFin) {
+      consulta.andWhere("gasto.fechaGasto <= :fechaFin", { fechaFin });
     }
 
-    const [elementos, total] = await this.gastoRepositorio.findAndCount({
-      where,
-      order: { fechaGasto: "DESC", creadoEn: "DESC" },
-      skip,
-      take: limite,
-    });
+    const formaPago = (opciones.formaPago || "").trim();
+    if (formaPago && formaPago.toLowerCase() !== "todos") {
+      consulta.andWhere("LOWER(gasto.formaPago) = LOWER(:formaPago)", {
+        formaPago,
+      });
+    }
+
+    const termino = (opciones.busqueda || "").trim();
+    if (termino) {
+      consulta.andWhere(
+        `(gasto.nombreEmpleado ILIKE :termino
+          OR gasto.conceptoMotivo ILIKE :termino
+          OR gasto.autorizadoPor ILIKE :termino
+          OR gasto.banco ILIKE :termino
+          OR gasto.notas ILIKE :termino)`,
+        { termino: `%${termino.replace(/[\\%_]/g, "\\$&")}%` },
+      );
+    }
+
+    const columnasOrden: Record<string, string> = {
+      fechaGasto: "gasto.fechaGasto",
+      nombreEmpleado: "gasto.nombreEmpleado",
+      conceptoMotivo: "gasto.conceptoMotivo",
+      monto: "gasto.monto",
+      formaPago: "gasto.formaPago",
+      autorizadoPor: "gasto.autorizadoPor",
+    };
+    const columnaOrden = columnasOrden[opciones.ordenarPor || ""];
+    const sentido: "ASC" | "DESC" =
+      (opciones.direccion || "").toLowerCase() === "asc" ? "ASC" : "DESC";
+
+    if (columnaOrden) {
+      consulta.orderBy(columnaOrden, sentido).addOrderBy("gasto.creadoEn", "DESC");
+    } else {
+      consulta
+        .orderBy("gasto.fechaGasto", "DESC")
+        .addOrderBy("gasto.creadoEn", "DESC");
+    }
+
+    const [elementos, total] = await consulta
+      .skip(skip)
+      .take(limite)
+      .getManyAndCount();
 
     return {
       elementos,
@@ -177,7 +209,6 @@ export class GastosServicio implements OnModuleInit {
       totalPaginas: Math.ceil(total / limite) || 1,
     };
   }
-
   async registrar(dto: CrearGastoDto): Promise<GastoCajaChica> {
     const pago = this.resolverPagosGasto(
       dto.formaPago,

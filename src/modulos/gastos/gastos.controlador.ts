@@ -25,12 +25,20 @@ export class GastosControlador {
     @Query("limite") limite?: string,
     @Query("fechaInicio") fechaInicio?: string,
     @Query("fechaFin") fechaFin?: string,
+    @Query("busqueda") busqueda?: string,
+    @Query("formaPago") formaPago?: string,
+    @Query("ordenarPor") ordenarPor?: string,
+    @Query("direccion") direccion?: string,
   ): Promise<RespuestaApi> {
     const datos = await this.gastosServicio.obtenerTodos({
       pagina: pagina ? parseInt(pagina, 10) : 1,
       limite: limite ? parseInt(limite, 10) : 50,
       fechaInicio,
       fechaFin,
+      busqueda,
+      formaPago,
+      ordenarPor,
+      direccion,
     });
     return {
       exito: true,
