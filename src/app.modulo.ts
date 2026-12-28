@@ -30,6 +30,7 @@ import { RecibosModulo } from "./modulos/recibos/recibos.modulo";
 import { AuditoriaInterceptor } from "./modulos/auditoria/auditoria.interceptor";
 import { validarEntorno } from "./comun/configuracion/seguridad.configuracion";
 import { WebhookSyncInterceptor } from "./comun/interceptores/webhook-sync.interceptor";
+import { SaludControlador } from "./salud.controlador";
 
 @Module({
   imports: [
@@ -115,6 +116,7 @@ import { WebhookSyncInterceptor } from "./comun/interceptores/webhook-sync.inter
     PdfModulo,
     RecibosModulo,
   ],
+  controllers: [SaludControlador],
   providers: [
     {
       provide: APP_INTERCEPTOR,

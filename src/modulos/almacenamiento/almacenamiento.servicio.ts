@@ -1063,14 +1063,6 @@ export class AlmacenamientoServicio implements OnModuleInit {
       };
     }
 
-    if (this.contieneHostLocal(urlLimpia)) {
-      return {
-        accesible: false,
-        motivo:
-          "Las URLs que apuntan a localhost no son accesibles desde otros dispositivos ni en producción",
-      };
-    }
-
     if (urlLimpia.startsWith("data:image/")) {
       const coincidencia = urlLimpia.match(
         /^data:image\/(jpeg|jpg|png|webp|avif|gif);base64,([A-Za-z0-9+/=\s]+)$/i,
@@ -1099,7 +1091,7 @@ export class AlmacenamientoServicio implements OnModuleInit {
     }
 
     const coincidenciaProxy = urlLimpia.match(
-      /\/api\/v1\/almacenamiento\/archivo\/([^/?#]+)\/([^/?#]+)$/i,
+      /\/api\/v1\/almacenamiento\/archivo\/([^/?#]+)\/([^/?#]+)(?:[?#].*)?$/i,
     );
     if (coincidenciaProxy) {
       const clave = `${decodeURIComponent(coincidenciaProxy[1])}/${decodeURIComponent(coincidenciaProxy[2])}`;
@@ -1167,6 +1159,14 @@ export class AlmacenamientoServicio implements OnModuleInit {
       return {
         accesible: false,
         motivo: `El archivo ${clave} no fue encontrado en R2 ni en respaldo local`,
+      };
+    }
+
+    if (this.contieneHostLocal(urlLimpia)) {
+      return {
+        accesible: false,
+        motivo:
+          "Las URLs que apuntan a localhost no son accesibles desde otros dispositivos ni en producción",
       };
     }
 

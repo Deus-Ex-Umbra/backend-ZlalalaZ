@@ -207,6 +207,7 @@ export class VentasServicio implements OnModuleInit {
     const consulta = this.ventaRepositorio
       .createQueryBuilder("venta")
       .leftJoinAndSelect("venta.detalles", "detalle")
+      .leftJoinAndSelect("detalle.calzado", "calzado")
       .orderBy("venta.fechaVenta", "DESC")
       .addOrderBy("venta.creadoEn", "DESC")
       .take(limite);

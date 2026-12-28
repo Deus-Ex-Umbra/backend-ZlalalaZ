@@ -144,16 +144,98 @@ export class AlmacenamientoControlador {
       );
   }
 
+  private extraerPrimerParametro(
+    bruto?: string | string[],
+  ): string | undefined {
+    const valor = Array.isArray(bruto) ? bruto[0] : bruto;
+    if (!valor) {
+      return undefined;
+    }
+    const limpio = valor.trim();
+    return limpio.length > 0 ? limpio : undefined;
+  }
+
+  private esFlagDescargaActivo(
+    descargarBruto?: string | string[],
+    downloadBruto?: string | string[],
+  ): boolean {
+    const candidato =
+      this.extraerPrimerParametro(descargarBruto) ??
+      this.extraerPrimerParametro(downloadBruto);
+    if (!candidato) {
+      return false;
+    }
+    const lower = candidato.toLowerCase();
+    return (
+      lower === "1" || lower === "true" || lower === "si" || lower === "yes"
+    );
+  }
+
+  private extensionDesdeMimetype(mimetype?: string): string {
+    const mime = (mimetype || "").toLowerCase().trim();
+    if (mime.includes("jpeg") || mime.includes("jpg")) return ".jpg";
+    if (mime.includes("png")) return ".png";
+    if (mime.includes("gif")) return ".gif";
+    if (mime.includes("avif")) return ".avif";
+    return ".webp";
+  }
+
+  private sanitizarNombreDescarga(
+    nombreSolicitado: string | undefined,
+    claveRespaldo: string,
+    mimetype?: string,
+  ): string {
+    const baseClave = claveRespaldo.split(/[/\\]/).pop() || "imagen";
+    const crudo = (nombreSolicitado || baseClave)
+      .split(/[/\\]/)
+      .pop() || "imagen";
+
+    // Quitar caracteres de control, comillas y caracteres fuera de ASCII seguro
+    let limpio = crudo
+      .normalize("NFKD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .replace(/[^a-zA-Z0-9._-]+/g, "-")
+      .replace(/-+/g, "-")
+      .replace(/^\.+/, "")
+      .replace(/^-+|-+$/g, "");
+
+    if (!limpio) {
+      limpio = "imagen";
+    }
+
+    const extensionFallback = this.extensionDesdeMimetype(mimetype);
+    const puntoIdx = limpio.lastIndexOf(".");
+    const tieneExtensionValida =
+      puntoIdx > 0 && puntoIdx < limpio.length - 1 && limpio.length - puntoIdx <= 6;
+
+    if (!tieneExtensionValida) {
+      limpio = `${limpio.slice(0, 120 - extensionFallback.length)}${extensionFallback}`;
+    } else if (limpio.length > 120) {
+      const ext = limpio.slice(puntoIdx);
+      const raiz = limpio.slice(0, Math.max(1, 120 - ext.length));
+      limpio = `${raiz}${ext}`;
+    }
+
+    return limpio;
+  }
+
   @Get("archivo/:subcarpeta/:nombre")
   async obtenerArchivoPublico(
     @Param("subcarpeta") subcarpeta: string,
     @Param("nombre") nombre: string,
     @Query("w") anchoBruto: string | string[] | undefined,
+    @Query("descargar") descargarBruto: string | string[] | undefined,
+    @Query("download") downloadBruto: string | string[] | undefined,
+    @Query("nombre") nombreDescargaBruto: string | string[] | undefined,
     @Req() peticion: Request,
     @Res() respuesta: Response,
   ): Promise<void> {
     const clave = `${subcarpeta}/${nombre}`;
-    const anchoObjetivo = this.parsearAnchoMiniatura(anchoBruto);
+    const esDescarga = this.esFlagDescargaActivo(descargarBruto, downloadBruto);
+    // Al descargar siempre entregar la imagen en máxima resolución ignorando ?w=
+    const anchoObjetivo = esDescarga
+      ? undefined
+      : this.parsearAnchoMiniatura(anchoBruto);
     const archivo = await this.almacenamientoServicio.obtenerImagenArchivo(
       clave,
       anchoObjetivo,
@@ -165,14 +247,35 @@ export class AlmacenamientoControlador {
     respuesta.setHeader("ETag", etag);
     respuesta.setHeader(
       "Cache-Control",
-      "public, max-age=31536000, immutable",
+      esDescarga
+        ? "private, no-store"
+        : "public, max-age=31536000, immutable",
     );
     respuesta.setHeader("Access-Control-Allow-Origin", "*");
     respuesta.setHeader("Cross-Origin-Resource-Policy", "cross-origin");
+    respuesta.setHeader(
+      "Access-Control-Expose-Headers",
+      "Content-Disposition",
+    );
 
-    if (this.coincideIfNoneMatch(peticion.headers["if-none-match"], etag)) {
+    if (
+      !esDescarga &&
+      this.coincideIfNoneMatch(peticion.headers["if-none-match"], etag)
+    ) {
       respuesta.status(304).end();
       return;
+    }
+
+    if (esDescarga) {
+      const nombreDescarga = this.sanitizarNombreDescarga(
+        this.extraerPrimerParametro(nombreDescargaBruto),
+        archivo.clave,
+        archivo.mimetype,
+      );
+      respuesta.setHeader(
+        "Content-Disposition",
+        `attachment; filename="${nombreDescarga}"`,
+      );
     }
 
     respuesta.setHeader("Content-Type", archivo.mimetype || "image/webp");

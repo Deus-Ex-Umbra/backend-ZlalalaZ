@@ -40,9 +40,18 @@ function esOrigenValido(origen: string): boolean {
   }
 }
 
+/** Orígenes nativos de Tauri (escritorio Windows y WebView Android) permitidos siempre. */
+const ORIGENES_TAURI_PERMITIDOS = new Set([
+  "tauri://localhost",
+  "http://tauri.localhost",
+  "https://tauri.localhost",
+  "http://localhost",
+  "https://localhost",
+]);
+
 /**
  * Evalúa si un origen de petición HTTP cumple con la lista de orígenes permitidos,
- * soportando coincidencias exactas, subdominios de Vercel y comodines.
+ * soportando coincidencias exactas, orígenes nativos de Tauri, subdominios de Vercel y comodines.
  */
 export function esOrigenPermitido(
   origenPeticion: string | undefined,
@@ -52,11 +61,17 @@ export function esOrigenPermitido(
     return true;
   }
 
-  // Permitir por defecto cualquier despliegue en Vercel (*.vercel.app) y localhosts
+  const origenLimpio = origenPeticion.trim().replace(/\/+$/, "");
+  if (!origenLimpio) {
+    return true;
+  }
+
+  // Permitir por defecto orígenes nativos de Tauri (Windows/Android), despliegues en Vercel (*.vercel.app) y localhosts
   if (
-    /^https:\/\/[a-zA-Z0-9-._]+\.vercel\.app$/.test(origenPeticion) ||
-    origenPeticion.startsWith("http://localhost:") ||
-    origenPeticion.startsWith("http://127.0.0.1:")
+    ORIGENES_TAURI_PERMITIDOS.has(origenLimpio.toLowerCase()) ||
+    /^https:\/\/[a-zA-Z0-9-._]+\.vercel\.app$/i.test(origenLimpio) ||
+    origenLimpio.startsWith("http://localhost:") ||
+    origenLimpio.startsWith("http://127.0.0.1:")
   ) {
     return true;
   }
@@ -66,12 +81,12 @@ export function esOrigenPermitido(
   }
 
   return origenesPermitidos.some((patron) => {
-    if (patron === "*" || patron === origenPeticion) {
+    if (patron === "*" || patron === origenLimpio) {
       return true;
     }
     if (patron.includes("*")) {
       const regexStr = "^" + patron.replace(/\./g, "\\.").replace(/\*/g, ".*") + "$";
-      return new RegExp(regexStr).test(origenPeticion);
+      return new RegExp(regexStr).test(origenLimpio);
     }
     return false;
   });
@@ -111,7 +126,7 @@ export function validarEntorno(
   );
   if (origenes.length === 0) {
     configuracion.CORS_ORIGENES =
-      "https://frontend-zlalala-z.vercel.app;http://localhost:3000;http://127.0.0.1:3000";
+      "https://frontend-zlalala-z.vercel.app;http://localhost:3000;http://127.0.0.1:3000;tauri://localhost;http://tauri.localhost;https://tauri.localhost";
   }
 
   return configuracion;

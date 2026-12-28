@@ -1,6 +1,6 @@
 {
   "name": "backend-lalala",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Backend modular de LaLaLa para Tienda de Calzado y POS (NestJS + TypeORM + PostgreSQL + Cloudflare R2)",
   "author": "Deus Ex Umbra",
   "private": true,

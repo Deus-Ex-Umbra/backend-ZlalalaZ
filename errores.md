@@ -79,6 +79,7 @@ Este documento es el catálogo oficial de códigos de error estandarizados para 
 | **ERR-ALM-004** | Almacenamiento | Tamaño de imagen excedido | La fotografía supera el tamaño máximo permitido de 10 MB. |
 | **ERR-ALM-005** | Almacenamiento | Fallo de verificación tras subida de imagen | `HeadObjectCommand` en R2 o la verificación HTTP de la URL pública devolvió objeto inexistente, tamaño cero o tipo de contenido no válido tras la subida. |
 | **ERR-PDF-001** | PDF | Fallo al generar el PDF con Puppeteer | No se encontró Chrome/Edge/Chromium en desarrollo local (definir `PUPPETEER_EXECUTABLE_PATH`), `@sparticuz/chromium` no pudo iniciar en Vercel/Lambda o el renderizado excedió el tiempo límite (HTTP 500/503). |
+| **ERR-PDF-002** | PDF | Fallo al guardar el PDF/archivo en el dispositivo cliente | El puente nativo de Android (`window.LaLaLaAndroid.guardarArchivo`), Tauri o el navegador no pudo escribir el archivo descargado en almacenamiento local. |
 | **ERR-REC-001** | Recibos | Recibo digital no encontrado | No existe ningún recibo con el identificador proporcionado (HTTP 404). |
 | **ERR-REC-002** | Recibos | Ítems del recibo vacíos o inválidos | El recibo no contiene ítems o alguno tiene descripción vacía, cantidad menor o igual a cero o precio unitario negativo (HTTP 400). |
 | **ERR-REC-003** | Recibos | Recibo anulado no modificable | El recibo ya se encuentra en estado `ANULADO`; no puede editarse ni anularse nuevamente (HTTP 409). |

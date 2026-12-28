@@ -46,6 +46,7 @@ type DetalleVentaRespuesta = Omit<
   "costoUnitario" | "calzado"
 > & {
   costoUnitario?: number;
+  fotoUrl: string | null;
   calzado?: CalzadoSinCosto;
 };
 
@@ -67,16 +68,19 @@ export class VentasControlador {
     venta: Venta,
     usuario?: UsuarioAutenticado | null,
   ): VentaRespuesta {
-    if (!this.esRolVendedor(usuario)) {
-      return venta;
-    }
+    const esVendedor = this.esRolVendedor(usuario);
     const detallesSanitizados = Array.isArray(venta.detalles)
       ? venta.detalles.map((detalle) => {
-          const copiaDetalle: DetalleVentaRespuesta = { ...detalle };
-          delete copiaDetalle.costoUnitario;
+          const fotoUrl = detalle.calzado?.fotoUrl ?? null;
+          const copiaDetalle: DetalleVentaRespuesta = { ...detalle, fotoUrl };
+          if (esVendedor) {
+            delete copiaDetalle.costoUnitario;
+          }
           if (copiaDetalle.calzado) {
             const copiaCalzado: CalzadoSinCosto = { ...copiaDetalle.calzado };
-            delete copiaCalzado.precioCompra;
+            if (esVendedor) {
+              delete copiaCalzado.precioCompra;
+            }
             copiaDetalle.calzado = copiaCalzado;
           }
           return copiaDetalle;

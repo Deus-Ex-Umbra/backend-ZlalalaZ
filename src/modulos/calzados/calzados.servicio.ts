@@ -1713,11 +1713,40 @@ export class CalzadosServicio implements OnModuleInit {
     }
   }
 
-  private validarFotoUrlCalzado(fotoUrl?: string | null): void {
+  private normalizarFotoUrlCalzado(fotoUrl?: string | null): string | null {
     if (fotoUrl === undefined || fotoUrl === null) {
-      return;
+      return null;
     }
     const limpia = fotoUrl.trim();
+    if (!limpia) {
+      return null;
+    }
+    if (/^data:image\//i.test(limpia)) {
+      return limpia;
+    }
+    try {
+      const analizada = new URL(limpia);
+      const ruta = analizada.pathname;
+      if (
+        /^\/api\/v1\/almacenamiento\/archivo\/[^\s]+$/i.test(ruta) ||
+        /^\/uploads\/[^\s]+$/i.test(ruta)
+      ) {
+        return ruta;
+      }
+    } catch {
+      // No es URL absoluta
+    }
+    if (
+      /^\/api\/v1\/almacenamiento\/archivo\/[^\s]+/i.test(limpia) ||
+      /^\/uploads\/[^\s]+/i.test(limpia)
+    ) {
+      return limpia.split(/[?#]/)[0];
+    }
+    return limpia;
+  }
+
+  private validarFotoUrlCalzado(fotoUrl?: string | null): void {
+    const limpia = this.normalizarFotoUrlCalzado(fotoUrl);
     if (!limpia) {
       return;
     }
@@ -1838,10 +1867,7 @@ export class CalzadosServicio implements OnModuleInit {
       calcularSegmentoTalla(talla, mapaTallas, tipoProducto, esExtra);
 
     const { coloresSeleccionados, ...dtoLimpio } = dto;
-    const fotoUrlNormalizada =
-      typeof dtoLimpio.fotoUrl === "string" && dtoLimpio.fotoUrl.trim().length > 0
-        ? dtoLimpio.fotoUrl.trim()
-        : null;
+    const fotoUrlNormalizada = this.normalizarFotoUrlCalzado(dtoLimpio.fotoUrl);
 
     const colorLimpio =
       dtoLimpio.color !== undefined
@@ -2045,7 +2071,7 @@ export class CalzadosServicio implements OnModuleInit {
     if (fotoUrlDto === null) {
       calzado.fotoUrl = null;
     } else if (typeof fotoUrlDto === "string" && fotoUrlDto.trim().length > 0) {
-      calzado.fotoUrl = fotoUrlDto.trim();
+      calzado.fotoUrl = this.normalizarFotoUrlCalzado(fotoUrlDto);
     }
 
     if (dto.extras !== undefined) {
